@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""Single-instance, suspend-aware, lid-aware fingerprint unlock daemon for swaylock.
+
+Runs alongside swaylock so password and fingerprint work simultaneously at any time:
+- Enforces single instance via flock (prevents fprintd 'Device was already claimed' storms).
+- Holds a systemd-logind sleep delay inhibitor while verifying and cleanly releases
+  the sensor BEFORE suspend so Synaptics Prometheus never wedges on sleep.
+- Pauses verification when the laptop lid is closed (clamshell mode on external monitor).
+- Unlocks swaylock via SIGUSR1 on verify-match and cleans up immediately when swaylock exits.
+- Logs events to syslog/journald (view with: journalctl -t swaylock-fprint).
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import glob
+import os
+import queue
+import signal
+import subprocess
+import sys
+import syslog
+import threading
+import time
+
+
+UID = os.getuid()
+RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{UID}"
+LOCK_PATH = os.path.join(RUNTIME_DIR, f"swaylock-fprint-{UID}.lock")
+
+POLL_INTERVAL = 0.2
+RESUME_SETTLE_SECONDS = 1.2
+BEFORE_SLEEP_FALLBACK_SECONDS = 15.0
+
+
+def log(msg: str, level: int = syslog.LOG_INFO) -> None:
+    syslog.syslog(level, msg)
+
+
+def find_swaylock_pids() -> list[int]:
+    pids: list[int] = []
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return pids
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        pdir = f"/proc/{entry}"
+        try:
+            if os.stat(pdir).st_uid != UID:
+                continue
+            with open(f"{pdir}/comm", "r", encoding="utf-8", errors="ignore") as f:
+                if f.read().strip() == "swaylock":
+                    pids.append(int(entry))
+        except OSError:
+            continue
+    return pids
+
+
+def is_lid_closed() -> bool:
+    for path in glob.glob("/proc/acpi/button/lid/*/state"):
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                if "closed" in f.read().lower():
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def stop_process(proc: subprocess.Popen | None, timeout: float = 2.0) -> None:
+    if proc is None:
+        return
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+            proc.wait(timeout=1.0)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+class SleepMonitor:
+    """Watches org.freedesktop.login1 PrepareForSleep signals via gdbus monitor."""
+
+    def __init__(self, start_sleeping: bool, wake_event: threading.Event) -> None:
+        self._lock = threading.Lock()
+        self._sleeping = start_sleeping
+        self._sleeping_since = time.monotonic() if start_sleeping else 0.0
+        self._before_sleep_mode = start_sleeping
+        self._resumed_at = 0.0
+        self._wake_event = wake_event
+        self._stop_event = threading.Event()
+        self._proc: subprocess.Popen | None = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        stop_process(self._proc, timeout=1.0)
+
+    def state(self) -> tuple[bool, float, float, bool]:
+        with self._lock:
+            return (
+                self._sleeping,
+                self._sleeping_since,
+                self._resumed_at,
+                self._before_sleep_mode,
+            )
+
+    def clear_before_sleep_fallback(self) -> None:
+        with self._lock:
+            if self._sleeping and self._before_sleep_mode:
+                self._sleeping = False
+                self._before_sleep_mode = False
+
+    def _run(self) -> None:
+        cmd = [
+            "gdbus",
+            "monitor",
+            "--system",
+            "--dest",
+            "org.freedesktop.login1",
+            "--object-path",
+            "/org/freedesktop/login1",
+        ]
+        while not self._stop_event.is_set():
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+                self._proc = proc
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    if self._stop_event.is_set():
+                        break
+                    if "PrepareForSleep (true,)" in line:
+                        with self._lock:
+                            self._sleeping = True
+                            self._before_sleep_mode = False
+                            self._sleeping_since = time.monotonic()
+                        log("PrepareForSleep(true) received; pausing fingerprint watcher")
+                        self._wake_event.set()
+                    elif "PrepareForSleep (false,)" in line:
+                        with self._lock:
+                            self._sleeping = False
+                            self._before_sleep_mode = False
+                            self._resumed_at = time.monotonic()
+                        log("PrepareForSleep(false) received; scheduling fingerprint resume")
+                        self._wake_event.set()
+                proc.wait(timeout=1.0)
+            except Exception as exc:
+                if not self._stop_event.is_set():
+                    log(f"Sleep monitor error: {exc}", syslog.LOG_WARNING)
+                    self._stop_event.wait(1.0)
+
+
+def start_verify() -> tuple[subprocess.Popen, queue.Queue[str | None]]:
+    proc = subprocess.Popen(
+        ["stdbuf", "-oL", "fprintd-verify"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    out_q: queue.Queue[str | None] = queue.Queue()
+
+    def reader() -> None:
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                out_q.put(line.strip())
+        finally:
+            out_q.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+    return proc, out_q
+
+
+def start_inhibitor() -> subprocess.Popen | None:
+    try:
+        return subprocess.Popen(
+            [
+                "systemd-inhibit",
+                "--what=sleep",
+                "--mode=delay",
+                "--who=swaylock-fprint",
+                "--why=Release fingerprint sensor before suspend",
+                "sleep",
+                "infinity",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        log(f"Failed to acquire sleep delay inhibitor: {exc}", syslog.LOG_WARNING)
+        return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Fingerprint unlock helper for swaylock")
+    parser.add_argument(
+        "--before-sleep",
+        action="store_true",
+        help="Start paused until PrepareForSleep(false) arrives on resume",
+    )
+    parser.add_argument(
+        "--wait-swaylock",
+        type=float,
+        default=3.0,
+        help="Seconds to wait for swaylock process to appear",
+    )
+    args = parser.parse_args()
+
+    syslog.openlog("swaylock-fprint", syslog.LOG_PID, syslog.LOG_USER)
+
+    os.makedirs(RUNTIME_DIR, exist_ok=True)
+    lock_fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("Another swaylock-fprint instance is already active; exiting")
+        os.close(lock_fd)
+        return 0
+
+    stop_requested = threading.Event()
+    wake_event = threading.Event()
+
+    def handle_signal(signum: int, _frame: object) -> None:
+        log(f"Received signal {signum}; shutting down")
+        stop_requested.set()
+        wake_event.set()
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+
+    # Wait briefly for swaylock -f to spawn
+    deadline = time.monotonic() + args.wait_swaylock
+    while not find_swaylock_pids() and time.monotonic() < deadline:
+        if stop_requested.is_set():
+            return 0
+        time.sleep(0.05)
+
+    if not find_swaylock_pids():
+        log("No running swaylock process found; exiting")
+        return 0
+
+    log(f"Started (before_sleep={args.before_sleep})")
+    sleep_mon = SleepMonitor(start_sleeping=args.before_sleep, wake_event=wake_event)
+    sleep_mon.start()
+
+    verify_proc: subprocess.Popen | None = None
+    verify_queue: queue.Queue[str | None] | None = None
+    inhibitor_proc: subprocess.Popen | None = None
+
+    next_attempt_at = 0.0
+    backoff = 0.0
+    lid_was_closed = False
+    verify_started_ok = False
+
+    def release_sensor_and_inhibitor() -> None:
+        nonlocal verify_proc, verify_queue, inhibitor_proc, verify_started_ok
+        if verify_proc is not None:
+            stop_process(verify_proc, timeout=2.0)
+            verify_proc = None
+            verify_queue = None
+            verify_started_ok = False
+            # Allow fprintd to finish releasing the USB handle before dropping inhibitor
+            time.sleep(0.1)
+        if inhibitor_proc is not None:
+            stop_process(inhibitor_proc, timeout=1.0)
+            inhibitor_proc = None
+
+    try:
+        while not stop_requested.is_set():
+            pids = find_swaylock_pids()
+            if not pids:
+                log("swaylock exited; releasing sensor and stopping")
+                break
+
+            now = time.monotonic()
+            sleeping, sleeping_since, resumed_at, before_sleep_mode = sleep_mon.state()
+
+            # Safety fallback if --before-sleep was invoked but suspend was aborted
+            if sleeping and before_sleep_mode and (now - sleeping_since) >= BEFORE_SLEEP_FALLBACK_SECONDS:
+                log("No PrepareForSleep(false) after 15s awake; resuming verification")
+                sleep_mon.clear_before_sleep_fallback()
+                sleeping = False
+
+            if sleeping:
+                release_sensor_and_inhibitor()
+                wake_event.wait(POLL_INTERVAL)
+                wake_event.clear()
+                continue
+
+            # Wait briefly after resume so USB and fprintd-resume.service settle
+            if resumed_at > 0 and (now - resumed_at) < RESUME_SETTLE_SECONDS:
+                release_sensor_and_inhibitor()
+                wake_event.wait(min(POLL_INTERVAL, RESUME_SETTLE_SECONDS - (now - resumed_at)))
+                wake_event.clear()
+                continue
+
+            # Clamshell gate: don't claim sensor while laptop lid is closed
+            if is_lid_closed():
+                if not lid_was_closed:
+                    log("Laptop lid closed; pausing fingerprint verification")
+                    lid_was_closed = True
+                release_sensor_and_inhibitor()
+                wake_event.wait(0.5)
+                wake_event.clear()
+                continue
+            elif lid_was_closed:
+                log("Laptop lid opened; resuming fingerprint verification")
+                lid_was_closed = False
+                next_attempt_at = 0.0
+                backoff = 0.0
+
+            # Ensure sleep inhibitor & fprintd-verify are active
+            if verify_proc is None and now >= next_attempt_at:
+                if inhibitor_proc is None or inhibitor_proc.poll() is not None:
+                    inhibitor_proc = start_inhibitor()
+                try:
+                    verify_proc, verify_queue = start_verify()
+                    verify_started_ok = False
+                except OSError as exc:
+                    log(f"Failed to start fprintd-verify: {exc}", syslog.LOG_ERR)
+                    backoff = min(5.0, max(1.0, backoff * 2.0))
+                    next_attempt_at = now + backoff
+                    wake_event.wait(POLL_INTERVAL)
+                    wake_event.clear()
+                    continue
+
+            # Drain any output lines from fprintd-verify
+            if verify_queue is not None:
+                eof_seen = False
+                while True:
+                    try:
+                        line = verify_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if line is None:
+                        eof_seen = True
+                        break
+                    if not line:
+                        continue
+                    if "Verify started!" in line:
+                        verify_started_ok = True
+                        backoff = 0.0
+                        log("Sensor armed and waiting for finger")
+                    elif "verify-match" in line:
+                        log("Fingerprint matched; unlocking swaylock")
+                        for pid in find_swaylock_pids():
+                            try:
+                                os.kill(pid, signal.SIGUSR1)
+                            except OSError:
+                                pass
+                        stop_process(verify_proc, timeout=2.0)
+                        verify_proc = None
+                        verify_queue = None
+                        return 0
+                    elif "verify-no-match" in line:
+                        log("Fingerprint did not match; re-arming")
+                    elif "verify-" in line or "Error" in line or "error" in line or "denied" in line:
+                        log(f"fprintd-verify: {line}", syslog.LOG_WARNING)
+
+                if eof_seen or (verify_proc is not None and verify_proc.poll() is not None):
+                    rc = verify_proc.poll() if verify_proc is not None else -1
+                    stop_process(verify_proc, timeout=1.0)
+                    verify_proc = None
+                    verify_queue = None
+                    if verify_started_ok:
+                        # Normal scan failure (e.g. verify-no-match): re-arm immediately
+                        next_attempt_at = time.monotonic() + 0.3
+                        backoff = 0.0
+                    else:
+                        # Claim/device error: back off cleanly instead of spamming fprintd
+                        backoff = min(5.0, max(1.0, backoff * 2.0 if backoff else 1.0))
+                        log(f"fprintd-verify exited (rc={rc}) before arming; retrying in {backoff:.1f}s", syslog.LOG_WARNING)
+                        next_attempt_at = time.monotonic() + backoff
+
+            wake_event.wait(POLL_INTERVAL)
+            wake_event.clear()
+    finally:
+        release_sensor_and_inhibitor()
+        sleep_mon.stop()
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+        except OSError:
+            pass
+        syslog.closelog()
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
