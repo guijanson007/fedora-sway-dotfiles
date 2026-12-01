@@ -17,6 +17,9 @@ FRIENDLY_ACTION = {
     "~/.local/bin/theme-carousel": "Theme Carousel",
     "~/.local/bin/theme-menu": "Theme Carousel",
     "~/.local/bin/night-mode toggle": "Toggle Night Mode",
+    "~/.local/bin/omarchy-clipboard copy": "Global Copy",
+    "~/.local/bin/omarchy-clipboard paste": "Global Paste",
+    "~/.local/bin/omarchy-clipboard cut": "Global Cut",
     "~/.config/sway/screenshot-to-clipboard.sh": "Screenshot Region to Clipboard",
     "/home/guijanson/.config/sway/swaylock.sh": "Lock Screen",
 }

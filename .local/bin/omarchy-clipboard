@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Global Copy / Paste / Cut helper for Sway ($mod+c, $mod+v, $mod+x).
+# Sends Ctrl+Shift+C/V inside terminals (never SIGINT) and Ctrl+C/V/X everywhere else
+# (browsers, editors, Electron/Flatpak apps, file managers, Rofi prompts, XWayland).
+# Usage: omarchy-clipboard <copy|paste|cut>
+
+set -u
+
+ACTION="${1:-}"
+case "$ACTION" in
+  copy|paste|cut) ;;
+  *)
+    echo "Usage: $0 {copy|paste|cut}" >&2
+    exit 2
+    ;;
+esac
+
+send_gui() {
+  local key="$1"
+  local shell_type="$2"
+  if [[ "$shell_type" == "xwayland" ]] && command -v xdotool >/dev/null 2>&1; then
+    xdotool key --clearmodifiers "ctrl+${key}"
+  else
+    wtype -M ctrl -k "$key" -m ctrl
+  fi
+}
+
+send_terminal() {
+  local key="$1"
+  local shell_type="$2"
+  if [[ "$shell_type" == "xwayland" ]] && command -v xdotool >/dev/null 2>&1; then
+    xdotool key --clearmodifiers "ctrl+shift+${key}"
+  else
+    wtype -M ctrl -M shift -k "$key" -m shift -m ctrl
+  fi
+}
+
+# Layer-shell overlays like Rofi grab keyboard focus while swaymsg still reports
+# the tiled/floating window underneath. Rofi uses Ctrl+c / Ctrl+v for clipboard.
+if pgrep -u "$USER" -x rofi >/dev/null 2>&1; then
+  case "$ACTION" in
+    copy)  send_gui c "layer" ;;
+    paste) send_gui v "layer" ;;
+    cut)   send_gui x "layer" ;;
+  esac
+  exit 0
+fi
+
+# Inspect focused window shell and app_id/class
+INFO=$(swaymsg -t get_tree 2>/dev/null \
+  | jq -r '.. | objects | select(.focused? == true) | "\(.shell // "")|\(.app_id // .window_properties.class // "")"' \
+  | head -n1)
+
+SHELL_TYPE="${INFO%%|*}"
+APP_ID="${INFO#*|}"
+APP_LOWER="${APP_ID,,}"
+
+is_terminal=false
+case "$APP_LOWER" in
+  kitty|foot|footclient|termfloat|omarchy-float|alacritty|*ghostty*|*wezterm*|org.gnome.terminal|org.gnome.ptyxis|org.kde.konsole|xfce4-terminal|tilix|terminator|urxvt|xterm|st|st-256color|rio|contour)
+    is_terminal=true
+    ;;
+esac
+
+if [[ "$is_terminal" == "true" ]]; then
+  case "$ACTION" in
+    copy)  send_terminal c "$SHELL_TYPE" ;;
+    paste) send_terminal v "$SHELL_TYPE" ;;
+    # Terminals don't have universal cut; copy safely instead of sending raw Ctrl+X.
+    cut)   send_terminal c "$SHELL_TYPE" ;;
+  esac
+else
+  case "$ACTION" in
+    copy)  send_gui c "$SHELL_TYPE" ;;
+    paste) send_gui v "$SHELL_TYPE" ;;
+    cut)   send_gui x "$SHELL_TYPE" ;;
+  esac
+fi
