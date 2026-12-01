@@ -162,8 +162,18 @@ def apply_kitty(p):
 
 def apply_rofi(p):
     write(CFG / "rofi/colors.rasi",
-          "* {\n  al: #00000000;\n  bg: %s;\n  se: %s;\n  fg: %s;\n  ac: %s;\n}\n"
-          % (p.bg, p.accent, p.fg, p.accent))
+          "* {\n"
+          "  al: #00000000;\n"
+          "  bg: %s;\n"
+          "  bg-alt: %s;\n"
+          "  dark-bg: %s;\n"
+          "  sel-bg: %s;\n"
+          "  se: %s;\n"
+          "  fg: %s;\n"
+          "  muted: %s;\n"
+          "  ac: %s;\n"
+          "}\n"
+          % (p.bg, p.pill, p.dark_bg, p.selection, p.accent, p.fg, p.muted, p.accent))
 
 
 def apply_mako(p):

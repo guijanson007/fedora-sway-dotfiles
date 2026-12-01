@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Rofi-driven standalone Web App installer/remover (Omarchy-inspired).
+# Usage: omarchy-webapp <install|remove>
+
+set -u
+
+ROFI_THEME="$HOME/.config/rofi/omarchy_menu.rasi"
+APP_DIR="$HOME/.local/share/applications"
+ICON_DIR="$HOME/.local/share/applications/icons"
+
+rofi_input() {
+  local prompt="$1"
+  local placeholder="${2:-}"
+  rofi -dmenu -i -p "$prompt" \
+    -theme "$ROFI_THEME" \
+    -theme-str "listview { enabled: false; } entry { placeholder: \"$placeholder\"; }"
+}
+
+rofi_pick() {
+  local prompt="$1"
+  rofi -dmenu -i -p "$prompt" -theme "$ROFI_THEME"
+}
+
+detect_browser_exec() {
+  local url="$1"
+  local sway_browser=""
+  if [[ -f "$HOME/.config/sway/config" ]]; then
+    sway_browser=$(grep -E '^set \$browser ' "$HOME/.config/sway/config" | head -n1 | sed -E 's/^set \$browser[[:space:]]+//')
+  fi
+
+  case "$sway_browser" in
+    *chromium*|*chrome*|*brave*|*vivaldi*|*edge*)
+      printf '%s --app=%s' "$sway_browser" "$url"
+      ;;
+    *zen*|*firefox*|*librewolf*)
+      printf '%s --new-window %s' "$sway_browser" "$url"
+      ;;
+    "")
+      printf 'xdg-open %s' "$url"
+      ;;
+    *)
+      printf '%s %s' "$sway_browser" "$url"
+      ;;
+  esac
+}
+
+install_webapp() {
+  local name url icon_input slug domain icon_value exec_cmd desktop_file
+
+  name=$(rofi_input "󰖟 Web App Name" "e.g. YouTube, ChatGPT, WhatsApp") || exit 0
+  name=$(printf '%s' "$name" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+  [[ -z "$name" ]] && exit 0
+
+  url=$(rofi_input "󰌹 URL for $name" "https://example.com") || exit 0
+  url=$(printf '%s' "$url" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+  [[ -z "$url" ]] && exit 0
+  [[ "$url" =~ ^https?:// ]] || url="https://$url"
+
+  icon_input=$(rofi_input "󰀻 Icon URL/name (optional)" "Leave blank to auto-fetch favicon") || icon_input=""
+  icon_input=$(printf '%s' "$icon_input" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+
+  slug=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+  [[ -z "$slug" ]] && slug="webapp-$(date +%s)"
+
+  mkdir -p "$APP_DIR" "$ICON_DIR"
+  icon_value="web-browser"
+
+  if [[ "$icon_input" =~ ^https?:// ]]; then
+    local icon_path="$ICON_DIR/webapp-${slug}.png"
+    if curl -fsSL --max-time 8 -o "$icon_path" "$icon_input" && [[ -s "$icon_path" ]]; then
+      icon_value="$icon_path"
+    fi
+  elif [[ -n "$icon_input" ]]; then
+    icon_value="$icon_input"
+  else
+    domain=$(printf '%s' "$url" | sed -E 's|^https?://([^/]+).*|\1|')
+    local icon_path="$ICON_DIR/webapp-${slug}.png"
+    if curl -fsSL --max-time 8 -o "$icon_path" "https://www.google.com/s2/favicons?domain=${domain}&sz=128" && [[ -s "$icon_path" ]]; then
+      icon_value="$icon_path"
+    fi
+  fi
+
+  exec_cmd=$(detect_browser_exec "$url")
+  desktop_file="$APP_DIR/webapp-${slug}.desktop"
+
+  cat > "$desktop_file" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=$name
+Comment=Web App ($url)
+Exec=$exec_cmd
+Icon=$icon_value
+Terminal=false
+Categories=Network;WebApp;
+StartupNotify=true
+X-Omarchy-WebApp=true
+X-Omarchy-WebApp-URL=$url
+EOF
+
+  chmod +x "$desktop_file"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+  command -v notify-send >/dev/null 2>&1 && notify-send -a "Web Apps" "Web App Installed" "$name is now available in Apps"
+}
+
+remove_webapp() {
+  mkdir -p "$APP_DIR"
+  local entries=()
+  local file name url
+  shopt -s nullglob
+  for file in "$APP_DIR"/*.desktop; do
+    grep -q '^X-Omarchy-WebApp=true$' "$file" || continue
+    name=$(grep -m1 '^Name=' "$file" | cut -d= -f2-)
+    url=$(grep -m1 '^X-Omarchy-WebApp-URL=' "$file" | cut -d= -f2-)
+    entries+=("$(printf '󰖟  %s   (%s)\t%s' "$name" "$url" "$file")")
+  done
+  shopt -u nullglob
+
+  if (( ${#entries[@]} == 0 )); then
+    command -v notify-send >/dev/null 2>&1 && notify-send -a "Web Apps" "No Web Apps" "You haven't installed any web apps yet."
+    exit 0
+  fi
+
+  local choice
+  choice=$(printf '%s\n' "${entries[@]}" | cut -f1 | rofi_pick "󰆴 Remove Web App") || exit 0
+  [[ -z "$choice" ]] && exit 0
+
+  local target=""
+  for row in "${entries[@]}"; do
+    if [[ "${row%%$'\t'*}" == "$choice" ]]; then
+      target="${row#*$'\t'}"
+      break
+    fi
+  done
+  [[ -n "$target" && -f "$target" ]] || exit 0
+
+  local icon_path
+  icon_path=$(grep -m1 '^Icon=' "$target" | cut -d= -f2-)
+  rm -f "$target"
+  if [[ "$icon_path" == "$ICON_DIR/"* && -f "$icon_path" ]]; then
+    rm -f "$icon_path"
+  fi
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+  command -v notify-send >/dev/null 2>&1 && notify-send -a "Web Apps" "Web App Removed" "${choice#󰖟  }"
+}
+
+case "${1:-}" in
+  install) install_webapp ;;
+  remove)  remove_webapp ;;
+  *)
+    echo "Usage: $0 {install|remove}" >&2
+    exit 2
+    ;;
+esac

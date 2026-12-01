@@ -1,0 +1,73 @@
+#!/usr/bin/python3
+"""Parse active Sway keybindings into a searchable Rofi cheat-sheet."""
+import re
+from pathlib import Path
+
+HOME = Path.home()
+FILES = [
+    HOME / ".config/sway/config",
+    Path("/usr/share/sway/config.d/60-bindings-brightness.conf"),
+    Path("/usr/share/sway/config.d/60-bindings-media.conf"),
+    Path("/usr/share/sway/config.d/60-bindings-screenshot.conf"),
+    Path("/usr/share/sway/config.d/60-bindings-volume.conf"),
+]
+
+FRIENDLY_ACTION = {
+    "~/.config/rofi/launcher.sh": "Omarchy Menu",
+    "~/.local/bin/theme-carousel": "Theme Carousel",
+    "~/.local/bin/theme-menu": "Theme Carousel",
+    "~/.local/bin/night-mode toggle": "Toggle Night Mode",
+    "~/.config/sway/screenshot-to-clipboard.sh": "Screenshot Region to Clipboard",
+    "/home/guijanson/.config/sway/swaylock.sh": "Lock Screen",
+}
+
+
+def parse():
+    vars_map = {}
+    bindings = []
+    in_mode = None
+
+    for path in FILES:
+        if not path.is_file():
+            continue
+        for raw in path.read_text(errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            m_var = re.match(r"^set\s+(\$\w+)\s+(.+)$", line)
+            if m_var:
+                vars_map[m_var.group(1)] = m_var.group(2).strip()
+                continue
+            m_mode = re.match(r'^mode\s+"([^"]+)"\s*\{', line)
+            if m_mode:
+                in_mode = m_mode.group(1)
+                continue
+            if line == "}" and in_mode:
+                in_mode = None
+                continue
+            if in_mode:
+                continue
+            m_bind = re.match(r"^bindsym\s+(?:--\S+\s+)*(\S+)\s+(.+)$", line)
+            if not m_bind:
+                continue
+            key, action = m_bind.group(1), m_bind.group(2).strip()
+            for k, v in vars_map.items():
+                key = key.replace(k, v)
+            key = key.replace("Mod4", "Super").replace("+", " + ")
+
+            act = re.sub(r"^exec\s+(--no-startup-id\s+)?", "", action)
+            for k, v in vars_map.items():
+                if act == k:
+                    act = f"{k} ({v})"
+            for raw_cmd, nice in FRIENDLY_ACTION.items():
+                if raw_cmd in act:
+                    act = nice
+                    break
+            bindings.append((key, act))
+
+    for key, act in bindings:
+        print(f"{key:<28}  {act}")
+
+
+if __name__ == "__main__":
+    parse()

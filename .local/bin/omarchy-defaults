@@ -1,0 +1,346 @@
+#!/usr/bin/python3
+"""Default application manager for Fedora Sway (Omarchy-inspired).
+
+Manages both XDG MIME defaults (xdg-mime / xdg-settings) AND Sway/shell bindings:
+  - browser      : xdg-settings + http/https/html MIME + Sway $browser
+  - terminal     : Sway $term
+  - file_manager : inode/directory MIME + Sway $file_manager
+  - editor       : text/plain & text/markdown MIME + ~/.zshenv EDITOR/VISUAL
+  - pdf          : application/pdf MIME
+  - image        : image/* MIME
+  - video        : video/* MIME
+
+CLI:
+  omarchy-defaults summary              # category|Label|Current
+  omarchy-defaults list <category>      # id|Display Name|current(0/1)
+  omarchy-defaults set <category> <id>  # apply default & notify
+"""
+import configparser
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+SWAY_CFG = HOME / ".config/sway/config"
+ZSHENV = HOME / ".zshenv"
+
+DESKTOP_DIRS = [
+    HOME / ".local/share/applications",
+    HOME / ".local/share/flatpak/exports/share/applications",
+    Path("/var/lib/flatpak/exports/share/applications"),
+    Path("/usr/local/share/applications"),
+    Path("/usr/share/applications"),
+]
+
+CATEGORIES = {
+    "browser":      ("󰈹", "Browser"),
+    "terminal":     ("", "Terminal"),
+    "file_manager": ("󰉋", "File Manager"),
+    "editor":       ("", "Editor"),
+    "pdf":          ("󰈦", "PDF Viewer"),
+    "image":        ("󰋩", "Image Viewer"),
+    "video":        ("󰕧", "Video Player"),
+}
+
+MIME_MAP = {
+    "browser": ["x-scheme-handler/http", "x-scheme-handler/https", "text/html",
+                "x-scheme-handler/about", "x-scheme-handler/unknown"],
+    "file_manager": ["inode/directory"],
+    "editor": ["text/plain", "text/markdown"],
+    "pdf": ["application/pdf"],
+    "image": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"],
+    "video": ["video/mp4", "video/x-matroska", "video/webm", "video/quicktime", "video/x-msvideo"],
+}
+
+# Known Sway command mappings for desktop IDs when Exec has desktop flags or flatpak wrappers
+SWAY_CMD_OVERRIDES = {
+    "org.gnome.Nautilus.desktop": "nautilus --new-window",
+    "kitty.desktop": "kitty",
+    "foot.desktop": "foot",
+    "footclient.desktop": "footclient",
+    "Alacritty.desktop": "alacritty",
+    "com.mitchellh.ghostty.desktop": "ghostty",
+    "org.wezfurlong.wezterm.desktop": "wezterm",
+    "thunar.desktop": "thunar",
+    "org.kde.dolphin.desktop": "dolphin",
+}
+
+EDITOR_CLI_MAP = {
+    "nvim.desktop": ("nvim", "nvim"),
+    "vim.desktop": ("vim", "vim"),
+    "dev.zed.Zed.desktop": ("zed --wait", "zed --wait"),
+    "com.microsoft.VSCode.desktop": ("code --wait", "code --wait"),
+    "code.desktop": ("code --wait", "code --wait"),
+}
+
+
+def run_out(*cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return r.stdout.strip()
+    except OSError:
+        return ""
+
+
+def load_desktop_apps():
+    apps = {}
+    for d in DESKTOP_DIRS:
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.desktop")):
+            if f.name in apps:
+                continue
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                cp.read(f, encoding="utf-8")
+            except (OSError, configparser.Error):
+                continue
+            if "Desktop Entry" not in cp:
+                continue
+            de = cp["Desktop Entry"]
+            if de.get("Type", "") != "Application":
+                continue
+            if de.get("NoDisplay", "").lower() == "true" or de.get("Hidden", "").lower() == "true":
+                continue
+            name = de.get("Name", "").strip()
+            exec_cmd = de.get("Exec", "").strip()
+            if not name or not exec_cmd:
+                continue
+            apps[f.name] = {
+                "id": f.name,
+                "name": name,
+                "exec": exec_cmd,
+                "mimes": {m.strip() for m in de.get("MimeType", "").split(";") if m.strip()},
+                "cats": {c.strip() for c in de.get("Categories", "").split(";") if c.strip()},
+                "terminal": de.get("Terminal", "").lower() == "true",
+            }
+    return apps
+
+
+def clean_exec(app):
+    if app["id"] in SWAY_CMD_OVERRIDES:
+        return SWAY_CMD_OVERRIDES[app["id"]]
+    # Handle flatpak exported .desktop cleanly: `flatpak run <app.id>`
+    m = re.search(r"flatpak\s+run\b.*?\s+([A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+)", app["exec"])
+    if m:
+        return f"flatpak run {m.group(1)}"
+    # Strip freedesktop field codes (%u, %U, %f, %F, etc.)
+    cmd = re.sub(r"\s+%[a-zA-Z]", "", app["exec"]).strip()
+    cmd = re.sub(r"^env\s+\S+=\S+\s+", "", cmd).strip()
+    return cmd
+
+
+def get_sway_var(var):
+    if not SWAY_CFG.exists():
+        return ""
+    m = re.search(rf"^set \${re.escape(var)}\s+(.+)$", SWAY_CFG.read_text(), flags=re.M)
+    return m.group(1).strip() if m else ""
+
+
+def set_sway_var(var, value):
+    if not SWAY_CFG.exists():
+        return False
+    text = SWAY_CFG.read_text()
+    new_text, count = re.subn(
+        rf"^(set \${re.escape(var)}\s+).*$",
+        lambda m: m.group(1) + value,
+        text,
+        count=1,
+        flags=re.M,
+    )
+    if count == 0:
+        return False
+    if new_text != text:
+        SWAY_CFG.write_text(new_text)
+        # Validate before reloading Sway
+        check = subprocess.run(["sway", "-C", "-c", str(SWAY_CFG)], capture_output=True)
+        if check.returncode == 0:
+            subprocess.run(["swaymsg", "reload"], capture_output=True)
+        else:
+            SWAY_CFG.write_text(text)
+            return False
+    return True
+
+
+def get_zshenv_editor():
+    if not ZSHENV.exists():
+        return os.environ.get("EDITOR", "")
+    m = re.search(r'^export EDITOR=["\']?([^"\'\n]+)["\']?', ZSHENV.read_text(), flags=re.M)
+    return m.group(1).strip() if m else os.environ.get("EDITOR", "")
+
+
+def set_zshenv_editor(editor_val, visual_val):
+    if not ZSHENV.exists():
+        return
+    text = ZSHENV.read_text()
+    text = re.sub(r'^export EDITOR=.*$', f'export EDITOR="{editor_val}"', text, flags=re.M)
+    text = re.sub(r'^export VISUAL=.*$', f'export VISUAL="{visual_val}"', text, flags=re.M)
+    ZSHENV.write_text(text)
+
+
+def current_for(cat, apps):
+    if cat == "terminal":
+        val = get_sway_var("term")
+        for app in apps.values():
+            if "TerminalEmulator" in app["cats"] and clean_exec(app).split()[0] == val.split()[0]:
+                return app["id"], app["name"]
+        return val, val or "Not set"
+
+    if cat == "browser":
+        did = run_out("xdg-settings", "get", "default-web-browser")
+        if not did:
+            did = run_out("xdg-mime", "query", "default", "x-scheme-handler/https")
+        if did in apps:
+            return did, apps[did]["name"]
+        return did, did or get_sway_var("browser") or "Not set"
+
+    if cat == "editor":
+        ed = get_zshenv_editor()
+        did = run_out("xdg-mime", "query", "default", "text/plain")
+        label_parts = []
+        if ed:
+            label_parts.append(ed.split()[0])
+        if did in apps:
+            name = apps[did]["name"]
+            if not label_parts or name.lower() not in label_parts[0].lower():
+                label_parts.append(name)
+        return did or ed, " / ".join(label_parts) if label_parts else "Not set"
+
+    mime = MIME_MAP[cat][0]
+    did = run_out("xdg-mime", "query", "default", mime)
+    if did in apps:
+        return did, apps[did]["name"]
+    if cat == "file_manager":
+        fm = get_sway_var("file_manager")
+        return fm, fm.split()[0].title() if fm else "Not set"
+    return did, did or "Not set"
+
+
+def candidates_for(cat, apps):
+    out = []
+    for app in apps.values():
+        aid = app["id"]
+        cats = app["cats"]
+        mimes = app["mimes"]
+        if cat == "browser":
+            if "WebBrowser" in cats or "x-scheme-handler/https" in mimes:
+                if "UrlHandler" not in aid and "webapp-" not in aid:
+                    out.append(app)
+        elif cat == "terminal":
+            if "TerminalEmulator" in cats and "server" not in aid.lower() and "open" not in aid.lower():
+                out.append(app)
+        elif cat == "file_manager":
+            if ("FileManager" in cats or "inode/directory" in mimes) and "bulk-rename" not in aid.lower() and "settings" not in aid.lower() and "autorun" not in aid.lower():
+                out.append(app)
+        elif cat == "editor":
+            if "TextEditor" in cats or "IDE" in cats or "text/plain" in mimes:
+                if "UrlHandler" not in aid and "libreoffice" not in aid.lower() and "okular" not in aid.lower() and "browser" not in aid.lower() and "zen" not in aid.lower() and "firefox" not in aid.lower():
+                    out.append(app)
+        elif cat == "pdf":
+            if "application/pdf" in mimes:
+                out.append(app)
+        elif cat == "image":
+            if any(m in mimes for m in ("image/png", "image/jpeg", "image/webp")):
+                if "libreoffice" not in aid.lower() and "okular" not in aid.lower() and "browser" not in aid.lower() and "zen" not in aid.lower() and "firefox" not in aid.lower():
+                    out.append(app)
+        elif cat == "video":
+            if any(m in mimes for m in ("video/mp4", "video/x-matroska", "video/webm")):
+                if "browser" not in aid.lower() and "zen" not in aid.lower() and "firefox" not in aid.lower():
+                    out.append(app)
+
+    # Deduplicate by name, keeping best desktop id
+    seen = {}
+    for app in sorted(out, key=lambda a: (a["name"].lower(), a["id"])):
+        seen.setdefault(app["name"].lower(), app)
+    return list(seen.values())
+
+
+def cmd_summary():
+    apps = load_desktop_apps()
+    for cat, (icon, label) in CATEGORIES.items():
+        _, cur_name = current_for(cat, apps)
+        print(f"{cat}|{icon}|{label}|{cur_name}")
+
+
+def cmd_list(cat):
+    if cat not in CATEGORIES:
+        sys.exit(f"Unknown category: {cat}")
+    apps = load_desktop_apps()
+    cur_id, _ = current_for(cat, apps)
+    sway_term = get_sway_var("term").split()[0] if cat == "terminal" else ""
+    ed_cli = get_zshenv_editor().split()[0] if cat == "editor" else ""
+
+    for app in candidates_for(cat, apps):
+        is_cur = (app["id"] == cur_id)
+        if cat == "terminal" and sway_term and clean_exec(app).split()[0] == sway_term:
+            is_cur = True
+        if cat == "editor" and ed_cli and app["id"] in EDITOR_CLI_MAP and EDITOR_CLI_MAP[app["id"]][0].split()[0] == ed_cli:
+            is_cur = True
+        print(f"{app['id']}|{app['name']}|{1 if is_cur else 0}")
+
+
+def cmd_set(cat, target_id):
+    if cat not in CATEGORIES:
+        sys.exit(f"Unknown category: {cat}")
+    apps = load_desktop_apps()
+    if target_id not in apps:
+        sys.exit(f"Unknown app: {target_id}")
+    app = apps[target_id]
+    notes = []
+
+    if cat == "browser":
+        subprocess.run(["xdg-settings", "set", "default-web-browser", target_id], check=False)
+        subprocess.run(["xdg-mime", "default", target_id, *MIME_MAP["browser"]], check=False)
+        cmd = clean_exec(app)
+        if set_sway_var("browser", cmd):
+            notes.append(f"Sway $browser → {cmd}")
+    elif cat == "terminal":
+        cmd = clean_exec(app)
+        if set_sway_var("term", cmd):
+            notes.append(f"Sway $term → {cmd}")
+    elif cat == "file_manager":
+        subprocess.run(["xdg-mime", "default", target_id, *MIME_MAP["file_manager"]], check=False)
+        cmd = clean_exec(app)
+        if set_sway_var("file_manager", cmd):
+            notes.append(f"Sway $file_manager → {cmd}")
+    elif cat == "editor":
+        subprocess.run(["xdg-mime", "default", target_id, *MIME_MAP["editor"]], check=False)
+        if target_id in EDITOR_CLI_MAP:
+            ed, vis = EDITOR_CLI_MAP[target_id]
+            set_zshenv_editor(ed, vis)
+            notes.append(f"$EDITOR → {ed}")
+        elif app["terminal"]:
+            bin_name = clean_exec(app).split()[0]
+            set_zshenv_editor(bin_name, bin_name)
+            notes.append(f"$EDITOR → {bin_name}")
+    else:
+        subprocess.run(["xdg-mime", "default", target_id, *MIME_MAP[cat]], check=False)
+
+    _, label = CATEGORIES[cat]
+    detail = app["name"] + (f" ({', '.join(notes)})" if notes else "")
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-a", "Defaults", f"Default {label} updated", detail], check=False)
+    print(f"{label}: {detail}")
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    cmd = argv[1]
+    if cmd == "summary":
+        cmd_summary()
+    elif cmd == "list" and len(argv) == 3:
+        cmd_list(argv[2])
+    elif cmd == "set" and len(argv) == 4:
+        cmd_set(argv[2], argv[3])
+    else:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

@@ -1,0 +1,118 @@
+/* Omarchy-inspired Rofi theme — dynamically synced by theme-switcher */
+@import "colors.rasi"
+
+configuration {
+  font:                "JetBrainsMono Nerd Font 11";
+  show-icons:          true;
+  icon-theme:          "Papirus-Dark";
+  display-drun:        "󰀻";
+  drun-display-format: "{name}";
+  disable-history:     false;
+  sidebar-mode:        false;
+  hover-select:        true;
+  me-select-entry:     "";
+  me-accept-entry:     "MousePrimary";
+}
+
+* {
+  background-color:    transparent;
+  text-color:          @fg;
+  margin:              0px;
+  padding:             0px;
+  spacing:             0px;
+}
+
+window {
+  transparency:        "real";
+  background-color:    @bg;
+  border:              2px solid;
+  border-color:        @ac;
+  border-radius:       10px;
+  width:               480px;
+  location:            center;
+  anchor:              center;
+  padding:             12px;
+}
+
+mainbox {
+  children:            [ inputbar, message, listview ];
+  spacing:             10px;
+}
+
+inputbar {
+  children:            [ prompt, entry ];
+  background-color:    @bg-alt;
+  border-radius:       8px;
+  padding:             10px 14px;
+  spacing:             10px;
+}
+
+prompt {
+  enabled:             true;
+  text-color:          @ac;
+  font:                "JetBrainsMono Nerd Font Bold 11";
+  vertical-align:      0.5;
+}
+
+entry {
+  text-color:          @fg;
+  placeholder-color:   @muted;
+  placeholder:         "Search...";
+  cursor:              text;
+  vertical-align:      0.5;
+  blink:               true;
+}
+
+message {
+  background-color:    @bg-alt;
+  border-radius:       8px;
+  padding:             8px 12px;
+}
+
+textbox {
+  text-color:          @muted;
+  font:                "JetBrainsMono Nerd Font 10";
+}
+
+listview {
+  columns:             1;
+  lines:               10;
+  fixed-height:        false;
+  dynamic:             true;
+  cycle:               true;
+  scrollbar:           false;
+  spacing:             4px;
+}
+
+element {
+  orientation:         horizontal;
+  border-radius:       7px;
+  padding:             9px 12px;
+  spacing:             12px;
+  background-color:    transparent;
+  text-color:          @fg;
+}
+
+element normal.normal,
+element alternate.normal {
+  background-color:    transparent;
+  text-color:          @fg;
+}
+
+element selected.normal {
+  background-color:    @sel-bg;
+  text-color:          @ac;
+}
+
+element-icon {
+  size:                22px;
+  vertical-align:      0.5;
+  background-color:    transparent;
+}
+
+element-text {
+  vertical-align:      0.5;
+  horizontal-align:    0.0;
+  text-color:          inherit;
+  background-color:    transparent;
+}

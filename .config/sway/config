@@ -103,6 +103,7 @@ for_window [app_id="webconsole"] floating enable
 for_window [app_id="Authy"] floating enable
 
 for_window [app_id="termfloat"] floating enable, resize set 960 540
+for_window [app_id="omarchy-float"] floating enable, resize set 1100 680
 for_window [app_id="mpv"] floating enable, resize set 960 540
 for_window [app_id="org.gnome.Nautilus"] floating enable, resize set 960 540
 for_window [app_id="danmufloat"] floating enable, sticky enable, resize set 960 540

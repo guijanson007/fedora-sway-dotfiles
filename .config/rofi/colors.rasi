@@ -1,7 +1,11 @@
 * {
   al: #00000000;
-  bg: #1e1e2e;
-  se: #89b4fa;
-  fg: #cdd6f4;
-  ac: #89b4fa;
+  bg: #1a1b26;
+  bg-alt: #24283b;
+  dark-bg: #13141c;
+  sel-bg: #292e42;
+  se: #7aa2f7;
+  fg: #a9b1d6;
+  muted: #414868;
+  ac: #7aa2f7;
 }

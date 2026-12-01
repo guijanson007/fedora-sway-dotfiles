@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Rofi script mode for Omarchy hub menu entries (combined with drun in combi mode).
+
+set -u
+
+BIN="$HOME/.local/bin"
+
+if [[ -z "${1:-}" ]]; then
+  printf 'Style  ›\0icon\x1fpreferences-desktop-theme\x1finfo\x1fstyle\x1fmeta\x1ftheme carousel font waybar night mode colors appearance\n'
+  printf 'Install  ›\0icon\x1fsystem-software-install\x1finfo\x1finstall\x1fmeta\x1fdnf flatpak webapp package app add\n'
+  printf 'Remove  ›\0icon\x1fedit-delete\x1finfo\x1fremove\x1fmeta\x1funinstall delete dnf flatpak webapp package\n'
+  printf 'Setup  ›\0icon\x1fpreferences-system\x1finfo\x1fsetup\x1fmeta\x1fdefaults browser terminal editor audio wifi bluetooth vpn config settings\n'
+  printf 'Capture  ›\0icon\x1fapplets-screenshooter\x1finfo\x1fcapture\x1fmeta\x1fscreenshot grimshot screen region window\n'
+  printf 'Learn  ›\0icon\x1fpreferences-desktop-keyboard\x1finfo\x1flearn\x1fmeta\x1fkeybindings shortcuts help\n'
+  printf 'Update\0icon\x1fsystem-software-update\x1finfo\x1fupdate\x1fmeta\x1fupgrade dnf flatpak mise system\n'
+  printf 'About\0icon\x1fhelp-about\x1finfo\x1fabout\x1fmeta\x1ffastfetch system info specs\n'
+  printf 'System  ›\0icon\x1fsystem-shutdown\x1finfo\x1fsystem\x1fmeta\x1fpower lock suspend hibernate logout reboot restart shutdown\n'
+  exit 0
+fi
+
+ACTION="${ROFI_INFO:-$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | awk '{print $1}')}"
+
+case "$ACTION" in
+  style|install|remove|setup|capture|learn|system)
+    setsid -f bash -c "sleep 0.05; exec '$BIN/omarchy-menu' '$ACTION' --from-root" >/dev/null 2>&1
+    ;;
+  update)
+    setsid -f kitty --app-id=omarchy-float -T "System Update" "$BIN/omarchy-pkg" update >/dev/null 2>&1
+    ;;
+  about)
+    setsid -f kitty --app-id=omarchy-float -T "About" "$BIN/omarchy-pkg" about >/dev/null 2>&1
+    ;;
+esac
