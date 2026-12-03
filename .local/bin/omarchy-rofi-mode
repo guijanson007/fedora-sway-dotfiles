@@ -6,15 +6,15 @@ set -u
 BIN="$HOME/.local/bin"
 
 if [[ -z "${1:-}" ]]; then
-  printf 'Style  ›\0icon\x1fpreferences-desktop-theme\x1finfo\x1fstyle\x1fmeta\x1ftheme carousel font waybar night mode colors appearance\n'
-  printf 'Install  ›\0icon\x1fsystem-software-install\x1finfo\x1finstall\x1fmeta\x1fdnf flatpak webapp package app add\n'
-  printf 'Remove  ›\0icon\x1fedit-delete\x1finfo\x1fremove\x1fmeta\x1funinstall delete dnf flatpak webapp package\n'
-  printf 'Setup  ›\0icon\x1fpreferences-system\x1finfo\x1fsetup\x1fmeta\x1fdefaults browser terminal editor audio wifi bluetooth vpn config settings\n'
-  printf 'Capture  ›\0icon\x1fapplets-screenshooter\x1finfo\x1fcapture\x1fmeta\x1fscreenshot grimshot screen region window\n'
-  printf 'Learn  ›\0icon\x1fpreferences-desktop-keyboard\x1finfo\x1flearn\x1fmeta\x1fkeybindings shortcuts help\n'
-  printf 'Update\0icon\x1fsystem-software-update\x1finfo\x1fupdate\x1fmeta\x1fupgrade dnf flatpak mise system\n'
-  printf 'About\0icon\x1fhelp-about\x1finfo\x1fabout\x1fmeta\x1ffastfetch system info specs\n'
-  printf 'System  ›\0icon\x1fsystem-shutdown\x1finfo\x1fsystem\x1fmeta\x1fpower lock suspend hibernate logout reboot restart shutdown\n'
+  printf 'Style  ›\0icon\x1fpreferences-desktop-theme\x1finfo\x1fstyle\x1fmeta\x1fappearance colors look customization\n'
+  printf 'Install  ›\0icon\x1fsystem-software-install\x1finfo\x1finstall\x1fmeta\x1fadd software packages\n'
+  printf 'Remove  ›\0icon\x1fedit-delete\x1finfo\x1fremove\x1fmeta\x1funinstall delete software packages\n'
+  printf 'Setup  ›\0icon\x1fpreferences-system\x1finfo\x1fsetup\x1fmeta\x1fsettings preferences configure\n'
+  printf 'Capture  ›\0icon\x1fapplets-screenshooter\x1finfo\x1fcapture\x1fmeta\x1fscreenshot grimshot screen\n'
+  printf 'Learn  ›\0icon\x1fpreferences-desktop-keyboard\x1finfo\x1flearn\x1fmeta\x1fhelp docs reference\n'
+  printf 'Update\0icon\x1fsystem-software-update\x1finfo\x1fupdate\x1fmeta\x1fupgrade dnf flatpak mise system packages\n'
+  printf 'About\0icon\x1fhelp-about\x1finfo\x1fabout\x1fmeta\x1ffastfetch system info specs hardware\n'
+  printf 'System  ›\0icon\x1fsystem-shutdown\x1finfo\x1fsystem\x1fmeta\x1fpower session menu\n'
   exit 0
 fi
 

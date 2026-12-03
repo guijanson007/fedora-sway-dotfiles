@@ -13,9 +13,9 @@ menu() {
   local options="$2"
   local extra="${3:-}"
   if [[ -n "$extra" ]]; then
-    printf '%b' "$options" | rofi -dmenu -i -no-custom -matching fuzzy -sort -sorting-method fzf -p "$prompt" -theme "$ROFI_THEME" -theme-str "$extra"
+    printf '%b' "$options" | rofi -dmenu -i -no-custom -matching fuzzy -tokenize -sort -sorting-method fzf -p "$prompt" -theme "$ROFI_THEME" -theme-str "$extra"
   else
-    printf '%b' "$options" | rofi -dmenu -i -no-custom -matching fuzzy -sort -sorting-method fzf -p "$prompt" -theme "$ROFI_THEME"
+    printf '%b' "$options" | rofi -dmenu -i -no-custom -matching fuzzy -tokenize -sort -sorting-method fzf -p "$prompt" -theme "$ROFI_THEME"
   fi
 }
 
@@ -25,9 +25,9 @@ menu_msg() {
   local options="$3"
   local extra="${4:-}"
   if [[ -n "$extra" ]]; then
-    printf '%b' "$options" | rofi -dmenu -i -no-custom -matching fuzzy -sort -sorting-method fzf -p "$prompt" -mesg "$msg" -theme "$ROFI_THEME" -theme-str "$extra"
+    printf '%b' "$options" | rofi -dmenu -i -no-custom -matching fuzzy -tokenize -sort -sorting-method fzf -p "$prompt" -mesg "$msg" -theme "$ROFI_THEME" -theme-str "$extra"
   else
-    printf '%b' "$options" | rofi -dmenu -i -no-custom -matching fuzzy -sort -sorting-method fzf -p "$prompt" -mesg "$msg" -theme "$ROFI_THEME"
+    printf '%b' "$options" | rofi -dmenu -i -no-custom -matching fuzzy -tokenize -sort -sorting-method fzf -p "$prompt" -mesg "$msg" -theme "$ROFI_THEME"
   fi
 }
 
@@ -58,6 +58,19 @@ show_apps() {
 
 # --- Style -------------------------------------------------------------------
 
+show_font_size_menu() {
+  local current fam
+  current=$("$BIN/font-set" 2>/dev/null || echo "JetBrainsMono Nerd Font 12")
+  fam="${current% *}"
+
+  local sizes="9\n10\n11\n12\n13\n14\n15\n16\n$BACK"
+  local new_size
+  new_size=$(menu "󰛖  Font Size ($fam)" "$sizes" "listview { lines: 9; }") || return 0
+  [[ -z "$new_size" || "$new_size" == "$BACK" ]] && return 0
+  "$BIN/font-set" "$fam" "$new_size" >/dev/null 2>&1
+  command -v notify-send >/dev/null && notify-send -a "Style" "Font updated" "$fam ${new_size}pt"
+}
+
 show_font_menu() {
   local current fam size
   current=$("$BIN/font-set" 2>/dev/null || echo "JetBrainsMono Nerd Font 12")
@@ -81,12 +94,7 @@ show_font_menu() {
   [[ -z "$choice" || "$choice" == "$BACK" ]] && return 0
 
   if [[ "$choice" == "󰛖  Change Font Size"* ]]; then
-    local sizes="9\n10\n11\n12\n13\n14\n15\n16\n$BACK"
-    local new_size
-    new_size=$(menu "󰛖  Font Size ($fam)" "$sizes" "listview { lines: 9; }") || return 0
-    [[ -z "$new_size" || "$new_size" == "$BACK" ]] && return 0
-    "$BIN/font-set" "$fam" "$new_size" >/dev/null 2>&1
-    command -v notify-send >/dev/null && notify-send -a "Style" "Font updated" "$fam ${new_size}pt"
+    show_font_size_menu
   else
     local chosen="${choice#●  }"
     chosen="${chosen#   }"
@@ -223,6 +231,36 @@ show_remove_menu() {
 
 # --- Defaults ----------------------------------------------------------------
 
+show_default_category() {
+  local sel_cat="$1"
+  local sel_label="$2"
+
+  local app_rows=()
+  local app_opts=""
+  local aid aname is_cur
+  while IFS='|' read -r aid aname is_cur; do
+    [[ -n "$aid" ]] || continue
+    local prefix="   "
+    [[ "$is_cur" == "1" ]] && prefix="●  "
+    local aline="${prefix}${aname}"
+    app_rows+=("${aline}"$'\t'"${aid}")
+    app_opts+="${aline}\n"
+  done < <("$BIN/omarchy-defaults" list "$sel_cat")
+  app_opts+="$BACK"
+
+  local app_choice
+  app_choice=$(menu "Default $sel_label" "$app_opts" "window { width: 520px; }") || return 0
+  [[ -z "$app_choice" || "$app_choice" == "$BACK" ]] && return 0
+
+  local row
+  for row in "${app_rows[@]}"; do
+    if [[ "${row%%$'\t'*}" == "$app_choice" ]]; then
+      "$BIN/omarchy-defaults" set "$sel_cat" "${row#*$'\t'}" >/dev/null 2>&1
+      break
+    fi
+  done
+}
+
 show_defaults_menu() {
   while true; do
     local rows=()
@@ -253,29 +291,7 @@ show_defaults_menu() {
     done
     [[ -n "$sel_cat" ]] || continue
 
-    local app_rows=()
-    local app_opts=""
-    local aid aname is_cur
-    while IFS='|' read -r aid aname is_cur; do
-      [[ -n "$aid" ]] || continue
-      local prefix="   "
-      [[ "$is_cur" == "1" ]] && prefix="●  "
-      local aline="${prefix}${aname}"
-      app_rows+=("${aline}"$'\t'"${aid}")
-      app_opts+="${aline}\n"
-    done < <("$BIN/omarchy-defaults" list "$sel_cat")
-    app_opts+="$BACK"
-
-    local app_choice
-    app_choice=$(menu "Default $sel_label" "$app_opts" "window { width: 520px; }") || continue
-    [[ -z "$app_choice" || "$app_choice" == "$BACK" ]] && continue
-
-    for row in "${app_rows[@]}"; do
-      if [[ "${row%%$'\t'*}" == "$app_choice" ]]; then
-        "$BIN/omarchy-defaults" set "$sel_cat" "${row#*$'\t'}" >/dev/null 2>&1
-        break
-      fi
-    done
+    show_default_category "$sel_cat" "$sel_label"
   done
 }
 
@@ -405,12 +421,17 @@ show_setup_menu() {
 
 # --- Capture -----------------------------------------------------------------
 
-show_capture_menu() {
+capture_shot() {
+  local target="$1"
   local shot_dir="$HOME/Pictures/Screenshots"
   mkdir -p "$shot_dir"
   local ts
   ts=$(date +"%Y-%m-%d_%H-%M-%S")
+  sleep 0.15
+  launch_detached grimshot --notify savecopy "$target" "$shot_dir/screenshot-${ts}.png"
+}
 
+show_capture_menu() {
   local choice
   choice=$(menu "󰄀  Capture" \
     "󰩭  Region → Clipboard\n󰆞  Region → Save File\n󱂬  Active Window → Clipboard\n󰍹  Current Monitor → Save & Copy\n󰍺  All Monitors → Save & Copy\n$BACK" \
@@ -423,8 +444,7 @@ show_capture_menu() {
       exit 0
       ;;
     *"Region → Save File"*)
-      sleep 0.15
-      launch_detached grimshot --notify savecopy area "$shot_dir/screenshot-${ts}.png"
+      capture_shot area
       exit 0
       ;;
     *"Active Window"*)
@@ -433,13 +453,11 @@ show_capture_menu() {
       exit 0
       ;;
     *"Current Monitor"*)
-      sleep 0.15
-      launch_detached grimshot --notify savecopy output "$shot_dir/screenshot-${ts}.png"
+      capture_shot output
       exit 0
       ;;
     *"All Monitors"*)
-      sleep 0.15
-      launch_detached grimshot --notify savecopy screen "$shot_dir/screenshot-${ts}.png"
+      capture_shot screen
       exit 0
       ;;
     "$BACK"|"")
@@ -450,6 +468,11 @@ show_capture_menu() {
 
 # --- Learn -------------------------------------------------------------------
 
+show_keybindings_viewer() {
+  "$BIN/omarchy-keybindings" | rofi -dmenu -i -matching fuzzy -tokenize -sort -sorting-method fzf -p "󰌌  Keybindings" -theme "$ROFI_THEME" \
+    -theme-str 'window { width: 780px; } listview { lines: 16; } entry { placeholder: "Filter keybindings..."; }' >/dev/null || true
+}
+
 show_learn_menu() {
   local choice
   choice=$(menu "󰌌  Learn" \
@@ -458,8 +481,7 @@ show_learn_menu() {
 
   case "$choice" in
     *"Keybindings"*)
-      "$BIN/omarchy-keybindings" | rofi -dmenu -i -matching fuzzy -sort -sorting-method fzf -p "󰌌  Keybindings" -theme "$ROFI_THEME" \
-        -theme-str 'window { width: 780px; } listview { lines: 16; } entry { placeholder: "Filter keybindings..."; }' >/dev/null || true
+      show_keybindings_viewer
       ;;
     *"About"*)
       launch_float "About" "$BIN/omarchy-pkg" about
@@ -517,20 +539,228 @@ show_system_menu() {
   esac
 }
 
-# --- Main Hub Menu (unified fuzzy Apps + Omarchy Hub) ------------------------
+# --- Direct Action Runner (invoked by omarchy-rofi-actions) ------------------
+
+run_action() {
+  local action="${1:-}"
+  case "$action" in
+    # Style
+    style-theme-carousel)
+      sleep 0.05
+      launch_detached "$BIN/theme-carousel"
+      ;;
+    style-theme:*)
+      "$BIN/theme-switcher" apply "${action#style-theme:}"
+      ;;
+    style-font)
+      show_font_menu
+      ;;
+    style-font-size)
+      show_font_size_menu
+      ;;
+    style-waybar)
+      show_waybar_menu
+      ;;
+    style-waybar-1)
+      launch_detached "$HOME/.config/waybar/switch_style1.sh"
+      ;;
+    style-waybar-2)
+      launch_detached "$HOME/.config/waybar/switch_style2.sh"
+      ;;
+    style-waybar-reload)
+      launch_detached "$HOME/.config/waybar/launch_waybar.sh"
+      ;;
+    style-night-mode)
+      show_night_mode_menu
+      ;;
+    style-night-toggle)
+      "$BIN/night-mode" toggle
+      ;;
+    style-night-on)
+      "$BIN/night-mode" on
+      ;;
+    style-night-off)
+      "$BIN/night-mode" off
+      ;;
+    style-night-auto)
+      "$BIN/night-mode" auto
+      ;;
+
+    # Install
+    install-dnf)
+      launch_float "Install DNF Package" "$BIN/omarchy-pkg" install-dnf
+      ;;
+    install-flatpak)
+      launch_float "Install Flatpak App" "$BIN/omarchy-pkg" install-flatpak
+      ;;
+    install-webapp)
+      "$BIN/omarchy-webapp" install
+      ;;
+
+    # Remove
+    remove-dnf)
+      launch_float "Remove DNF Package" "$BIN/omarchy-pkg" remove-dnf
+      ;;
+    remove-flatpak)
+      launch_float "Remove Flatpak App" "$BIN/omarchy-pkg" remove-flatpak
+      ;;
+    remove-webapp)
+      "$BIN/omarchy-webapp" remove
+      ;;
+
+    # Setup
+    setup-defaults)
+      show_defaults_menu
+      ;;
+    setup-default-browser)
+      show_default_category browser "Browser"
+      ;;
+    setup-default-terminal)
+      show_default_category terminal "Terminal"
+      ;;
+    setup-default-file_manager)
+      show_default_category file_manager "File Manager"
+      ;;
+    setup-default-editor)
+      show_default_category editor "Editor"
+      ;;
+    setup-default-pdf)
+      show_default_category pdf "PDF Viewer"
+      ;;
+    setup-default-image)
+      show_default_category image "Image Viewer"
+      ;;
+    setup-default-video)
+      show_default_category video "Video Player"
+      ;;
+    setup-audio)
+      launch_detached pavucontrol
+      ;;
+    setup-wifi)
+      show_wifi_menu
+      ;;
+    setup-wifi-on)
+      nmcli radio wifi on
+      notify-send -a "Wi-Fi" "Wi-Fi enabled"
+      ;;
+    setup-wifi-off)
+      nmcli radio wifi off
+      notify-send -a "Wi-Fi" "Wi-Fi disabled"
+      ;;
+    setup-wifi-editor)
+      launch_detached nm-connection-editor
+      ;;
+    setup-bluetooth)
+      launch_detached blueman-manager
+      ;;
+    setup-vpn)
+      sleep 0.05
+      launch_detached "$HOME/.config/waybar/vpn-menu.sh"
+      ;;
+    setup-configs)
+      show_configs_menu
+      ;;
+    config-sway)
+      open_config "$HOME/.config/sway/config"
+      ;;
+    config-waybar)
+      open_config "$HOME/.config/waybar/config2"
+      ;;
+    config-waybar-css)
+      open_config "$HOME/.config/waybar/style2.css"
+      ;;
+    config-kitty)
+      open_config "$HOME/.config/kitty/kitty.conf"
+      ;;
+    config-rofi)
+      open_config "$HOME/.config/rofi/omarchy_menu.rasi"
+      ;;
+    config-zsh)
+      open_config "$HOME/.config/zsh/.zshrc"
+      ;;
+    config-nvim)
+      open_config "$HOME/.config/nvim/init.lua"
+      ;;
+    config-mako)
+      open_config "$HOME/.config/mako/config"
+      ;;
+
+    # Capture
+    capture-region-copy)
+      sleep 0.15
+      launch_detached "$HOME/.config/sway/screenshot-to-clipboard.sh"
+      ;;
+    capture-region-save)
+      capture_shot area
+      ;;
+    capture-window-copy)
+      sleep 0.15
+      launch_detached grimshot --notify copy active
+      ;;
+    capture-output-save)
+      capture_shot output
+      ;;
+    capture-screen-save)
+      capture_shot screen
+      ;;
+
+    # Learn
+    learn-keybindings)
+      show_keybindings_viewer
+      ;;
+    learn-about)
+      launch_float "About" "$BIN/omarchy-pkg" about
+      ;;
+
+    # System
+    system-lock)
+      sleep 0.05
+      launch_detached "$HOME/.config/sway/swaylock.sh"
+      ;;
+    system-suspend)
+      systemctl suspend
+      ;;
+    system-hibernate)
+      systemctl hibernate
+      ;;
+    system-logout)
+      if confirm "Logout of Sway?" "Yes, logout"; then
+        swaymsg exit
+      fi
+      ;;
+    system-restart)
+      if confirm "Restart computer?" "Yes, restart"; then
+        systemctl reboot
+      fi
+      ;;
+    system-shutdown)
+      if confirm "Shut down computer?" "Yes, shut down"; then
+        systemctl poweroff
+      fi
+      ;;
+
+    *)
+      echo "Unknown action: $action" >&2
+      exit 2
+      ;;
+  esac
+}
+
+# --- Main Hub Menu (unified fuzzy Apps + Omarchy Hub + Actions) --------------
 
 show_main_menu() {
   exec rofi \
     -show combi \
-    -modes "combi,menu:$BIN/omarchy-rofi-mode,drun" \
-    -combi-modes "menu,drun" \
+    -modes "combi,menu:$BIN/omarchy-rofi-mode,drun,actions:$BIN/omarchy-rofi-actions" \
+    -combi-modes "menu,drun,actions" \
     -combi-display-format "{text}" \
     -display-combi "󰣛  Menu" \
     -matching fuzzy \
+    -tokenize \
     -sort \
     -sorting-method fzf \
     -theme "$ROFI_THEME" \
-    -theme-str 'entry { placeholder: "Search apps or menu..."; } listview { lines: 11; }'
+    -theme-str 'window { width: 540px; } entry { placeholder: "Search apps or actions..."; } listview { lines: 11; }'
 }
 
 FROM_ROOT=false
@@ -554,5 +784,6 @@ case "${1:-}" in
   capture)  run_submenu show_capture_menu ;;
   learn)    run_submenu show_learn_menu ;;
   system)   run_submenu show_system_menu ;;
-  *)        echo "Usage: $0 [apps|style|install|remove|setup|defaults|capture|learn|system]" >&2; exit 2 ;;
+  run)      run_action "${2:-}" ;;
+  *)        echo "Usage: $0 [apps|style|install|remove|setup|defaults|capture|learn|system|run <action>]" >&2; exit 2 ;;
 esac

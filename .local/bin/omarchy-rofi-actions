@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Rofi script mode exposing all Omarchy submenu functionalities for global fzf search.
+
+set -u
+
+BIN="$HOME/.local/bin"
+MODE="rofi"
+TARGET_LABEL=""
+RESOLVED_ACTION=""
+
+entry() {
+  if [[ "$MODE" == "rofi" ]]; then
+    printf '%s\0icon\x1f%s\x1finfo\x1f%s\x1fmeta\x1f%s\n' "$1" "$2" "$3" "$4"
+  elif [[ "$1" == "$TARGET_LABEL" ]]; then
+    RESOLVED_ACTION="$3"
+  fi
+}
+
+emit_entries() {
+  # --- System ----------------------------------------------------------------
+  entry "Lock Screen  ·  System"                "system-lock-screen"                       "system-lock"               "swaylock lock screen power"
+  entry "Suspend  ·  System"                    "system-suspend"                           "system-suspend"            "sleep suspend power"
+  entry "Hibernate  ·  System"                  "system-suspend-hibernate"                 "system-hibernate"          "hibernate sleep disk power"
+  entry "Logout  ·  System"                     "system-log-out"                           "system-logout"             "logout log out exit sway session"
+  entry "Restart  ·  System"                    "system-reboot"                            "system-restart"            "reboot restart power"
+  entry "Shutdown  ·  System"                   "system-shutdown"                          "system-shutdown"           "poweroff power off shutdown turn off"
+
+  # --- Style -----------------------------------------------------------------
+  entry "Theme Carousel  ·  Style"              "preferences-desktop-theme"                "style-theme-carousel"      "theme wallpaper colors appearance picker"
+  entry "Font  ·  Style"                        "preferences-desktop-font"                 "style-font"                "font family typeface typography"
+  entry "Change Font Size  ·  Style"            "preferences-desktop-font"                 "style-font-size"           "font size pt scale text"
+  entry "Waybar Style  ·  Style"                "preferences-desktop-display"              "style-waybar"              "waybar bar layout topbar"
+  entry "Waybar Style 1 (Compact)  ·  Style"    "preferences-desktop-display"              "style-waybar-1"            "waybar compact no gaps bar"
+  entry "Waybar Style 2 (Default)  ·  Style"    "preferences-desktop-display"              "style-waybar-2"            "waybar default gaps bar"
+  entry "Reload Waybar  ·  Style"               "view-refresh"                             "style-waybar-reload"       "waybar restart refresh bar"
+  entry "Night Mode  ·  Style"                  "weather-clear-night"                      "style-night-mode"          "night mode blue light wlsunset dark"
+  entry "Toggle Night Mode  ·  Style"           "weather-clear-night"                      "style-night-toggle"        "night mode toggle blue light wlsunset"
+  entry "Enable Night Mode  ·  Style"           "weather-clear-night"                      "style-night-on"            "night mode on enable warm wlsunset"
+  entry "Disable Night Mode  ·  Style"          "weather-clear"                            "style-night-off"           "night mode off disable day wlsunset"
+  entry "Night Mode: Automatic  ·  Style"       "preferences-system-time"                  "style-night-auto"          "night mode auto schedule sunset sunrise"
+
+  local themes_dir="${THEMES_DIR:-$HOME/.local/share/desktop-themes}"
+  if [[ -d "$themes_dir" ]]; then
+    local d slug word pretty
+    local -a words
+    for d in "$themes_dir"/*/; do
+      [[ -f "${d}colors.toml" ]] || continue
+      slug="${d%/}"
+      slug="${slug##*/}"
+      pretty=""
+      IFS='-' read -r -a words <<< "$slug"
+      for word in "${words[@]}"; do
+        pretty+="${pretty:+ }${word^}"
+      done
+      entry "Theme: $pretty  ·  Style"          "preferences-desktop-theme"                "style-theme:$slug"         "theme colorscheme palette wallpaper $slug"
+    done
+  fi
+
+  # --- Install ---------------------------------------------------------------
+  entry "Install DNF Package  ·  Install"       "system-software-install"                  "install-dnf"               "dnf rpm package install add software"
+  entry "Install Flatpak App  ·  Install"       "system-software-install"                  "install-flatpak"           "flatpak flathub app install add"
+  entry "Install Web App  ·  Install"           "applications-internet"                    "install-webapp"            "webapp pwa website install add"
+
+  # --- Remove ----------------------------------------------------------------
+  entry "Remove DNF Package  ·  Remove"         "edit-delete"                              "remove-dnf"                "dnf rpm package remove uninstall delete"
+  entry "Remove Flatpak App  ·  Remove"         "edit-delete"                              "remove-flatpak"            "flatpak app remove uninstall delete"
+  entry "Remove Web App  ·  Remove"             "edit-delete"                              "remove-webapp"             "webapp pwa website remove uninstall delete"
+
+  # --- Setup -----------------------------------------------------------------
+  entry "Defaults  ·  Setup"                    "preferences-desktop-default-applications" "setup-defaults"            "default apps mime xdg associations"
+  entry "Default Browser  ·  Setup"             "web-browser"                              "setup-default-browser"     "default web browser http"
+  entry "Default Terminal  ·  Setup"            "utilities-terminal"                       "setup-default-terminal"    "default terminal shell emulator"
+  entry "Default File Manager  ·  Setup"        "system-file-manager"                      "setup-default-file_manager" "default files directory explorer"
+  entry "Default Editor  ·  Setup"              "accessories-text-editor"                  "setup-default-editor"      "default text editor nvim zed"
+  entry "Default PDF Viewer  ·  Setup"          "application-pdf"                          "setup-default-pdf"         "default pdf document reader"
+  entry "Default Image Viewer  ·  Setup"        "image-x-generic"                          "setup-default-image"       "default image photo picture viewer"
+  entry "Default Video Player  ·  Setup"        "video-x-generic"                          "setup-default-video"       "default video media movie player"
+  entry "Audio  ·  Setup"                       "audio-card"                               "setup-audio"               "sound volume pulseaudio pipewire pavucontrol mixer"
+  entry "Wi-Fi  ·  Setup"                       "network-wireless"                         "setup-wifi"                "wifi wireless network ssid connect"
+  entry "Turn Wi-Fi On  ·  Setup"               "network-wireless"                         "setup-wifi-on"             "wifi enable wireless radio on"
+  entry "Turn Wi-Fi Off  ·  Setup"              "network-wireless-offline"                 "setup-wifi-off"            "wifi disable wireless radio off"
+  entry "Open Network Editor  ·  Setup"         "network-wired"                            "setup-wifi-editor"         "network nm-connection-editor ethernet wifi"
+  entry "Bluetooth  ·  Setup"                   "bluetooth"                                "setup-bluetooth"           "bluetooth blueman pair devices headphones"
+  entry "VPN  ·  Setup"                         "network-vpn"                              "setup-vpn"                 "vpn wireguard openvpn tailscale network"
+  entry "Edit Configs  ·  Setup"                "accessories-text-editor"                  "setup-configs"             "dotfiles configuration files edit"
+  entry "Edit Sway Config  ·  Setup"            "accessories-text-editor"                  "config-sway"               "sway config keybindings dotfiles"
+  entry "Edit Waybar Config  ·  Setup"          "accessories-text-editor"                  "config-waybar"             "waybar config json bar dotfiles"
+  entry "Edit Waybar CSS  ·  Setup"             "accessories-text-editor"                  "config-waybar-css"         "waybar style css theme dotfiles"
+  entry "Edit Kitty Config  ·  Setup"           "accessories-text-editor"                  "config-kitty"              "kitty terminal config dotfiles"
+  entry "Edit Rofi Theme  ·  Setup"             "accessories-text-editor"                  "config-rofi"               "rofi rasi menu theme config dotfiles"
+  entry "Edit Zsh Config  ·  Setup"             "accessories-text-editor"                  "config-zsh"                "zsh zshrc shell config dotfiles"
+  entry "Edit Neovim Config  ·  Setup"          "accessories-text-editor"                  "config-nvim"               "nvim neovim init.lua editor config dotfiles"
+  entry "Edit Mako Config  ·  Setup"            "accessories-text-editor"                  "config-mako"               "mako notifications config dotfiles"
+
+  # --- Capture ---------------------------------------------------------------
+  entry "Region → Clipboard  ·  Capture"        "applets-screenshooter"                    "capture-region-copy"       "screenshot grimshot area snip region copy clipboard"
+  entry "Region → Save File  ·  Capture"        "applets-screenshooter"                    "capture-region-save"       "screenshot grimshot area snip region save file"
+  entry "Active Window → Clipboard  ·  Capture" "applets-screenshooter"                    "capture-window-copy"       "screenshot grimshot window active copy clipboard"
+  entry "Current Monitor → Save  ·  Capture"    "applets-screenshooter"                    "capture-output-save"       "screenshot grimshot output monitor display save copy"
+  entry "All Monitors → Save  ·  Capture"       "applets-screenshooter"                    "capture-screen-save"       "screenshot grimshot all screens monitors full save copy"
+
+  # --- Learn -----------------------------------------------------------------
+  entry "Sway Keybindings  ·  Learn"            "preferences-desktop-keyboard"             "learn-keybindings"         "shortcuts hotkeys keys cheatsheet help"
+}
+
+if [[ -z "${1:-}" ]]; then
+  emit_entries
+  exit 0
+fi
+
+ACTION="${ROFI_INFO:-}"
+if [[ -z "$ACTION" ]]; then
+  MODE="resolve"
+  TARGET_LABEL="$1"
+  emit_entries
+  ACTION="$RESOLVED_ACTION"
+fi
+
+if [[ -n "$ACTION" ]]; then
+  setsid -f bash -c 'sleep 0.05; exec "$1" run "$2"' _ "$BIN/omarchy-menu" "$ACTION" >/dev/null 2>&1
+fi
