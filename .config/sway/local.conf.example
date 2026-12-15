@@ -1,0 +1,17 @@
+# Template for ~/.config/sway/config.d/99-local.conf on a new machine.
+# Copy it there and edit. Get output names with: swaymsg -t get_outputs
+# 99-local.conf itself is per-machine and not tracked in the dotfiles repo.
+
+# Example: gaming desktop, one high-refresh monitor
+#output DP-1 mode 2560x1440@165Hz position 0,0 enable
+#workspace 1 output DP-1
+
+# Mouse scroll direction (off is the usual choice for games)
+#input "type:pointer" natural_scroll disabled
+
+# Keep the screen awake for fullscreen games played with a controller
+#for_window [class=".*"] inhibit_idle fullscreen
+#for_window [app_id=".*"] inhibit_idle fullscreen
+
+# Force tearing for Steam games even if they don't request it
+#for_window [class="^steam_app_"] allow_tearing yes

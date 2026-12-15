@@ -26,26 +26,13 @@ set $menu ~/.config/rofi/launcher.sh
 # ==============================================================================
 output * adaptive_sync on
 
-# External monitor
-output HDMI-A-2 mode 1920x1080@60Hz position 0,0 enable
+# Per-machine outputs and workspace assignments live in config.d/99-local.conf
+# (untracked; template: ~/.config/sway/local.conf.example).
 
-# Laptop monitor
-output eDP-1 mode 1920x1080@60Hz position 1920,0 scale 1.25 enable
-
-
-# ==============================================================================
-# Workspace Output Assignments
-# ==============================================================================
-# Workspaces 1-4 on the external monitor
-workspace 1 output HDMI-A-2
-workspace 2 output HDMI-A-2
-workspace 3 output HDMI-A-2
-workspace 4 output HDMI-A-2
-
-# Workspaces 5-7 on the laptop monitor (eDP-1)
-workspace 5 output eDP-1
-workspace 6 output eDP-1
-workspace 7 output eDP-1
+# Screen tearing: allowed on every output, but only for fullscreen windows
+# that ask for it (e.g. a game with VSync off). Others stay vsynced.
+output * allow_tearing yes
+output * max_render_time off
 
 # ==============================================================================
 # Aesthetic Framework (Imported from Ruixi-rebirth)
@@ -123,10 +110,10 @@ input "type:touchpad" {
     dwt enabled
 }
 
+# No mouse acceleration (1:1 movement). natural_scroll for mice is per-machine (99-local.conf).
 input "type:pointer" {
-    natural_scroll enabled
-    accel_profile "adaptive"
-    pointer_accel 0.2
+    accel_profile flat
+    pointer_accel 0
 }
 
 focus_follows_mouse yes
