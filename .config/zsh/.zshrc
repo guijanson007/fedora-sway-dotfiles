@@ -113,3 +113,11 @@ fi
 # User aliases and functions
 alias dot='git --git-dir=$HOME/.dotfiles --work-tree=$HOME'
 alias neofetch='fastfetch'
+
+# BEGIN opam configuration
+# This is useful if you're using opam as it adds:
+#   - the correct directories to the PATH
+#   - auto-completion for the opam binary
+# This section can be safely removed at any time if needed.
+[[ ! -r '/home/guijanson/.opam/opam-init/init.zsh' ]] || source '/home/guijanson/.opam/opam-init/init.zsh' > /dev/null 2> /dev/null; true
+# END opam configuration
