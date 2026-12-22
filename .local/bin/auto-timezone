@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Set the system timezone from the public IP's location.
+# Run by auto-timezone.timer. Use --dry-run to only print what it would do.
+set -uo pipefail
+
+dry_run=false
+[[ "${1:-}" == "--dry-run" ]] && dry_run=true
+
+# Just after resume the network may need a moment.
+nm-online -q -t 30 || { echo "Offline, skipping."; exit 0; }
+
+# Through a VPN the IP would give the exit server's timezone. Tunnels have no
+# hardware behind them, so only continue on a physical interface.
+dev=$(ip -4 route get 1.1.1.1 2>/dev/null | grep -oP 'dev \K\S+' | head -n1)
+if [[ -z "$dev" || ! -e "/sys/class/net/$dev/device" ]]; then
+    echo "Default route uses '${dev:-nothing}' (VPN or offline), skipping."
+    exit 0
+fi
+
+valid_tz() {
+    [[ "$1" =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2}$ && -f "/usr/share/zoneinfo/$1" ]]
+}
+
+fetch() { curl -4fsS -m 10 "$1"; }
+
+tz=$(fetch https://ipinfo.io/timezone)
+valid_tz "$tz" || tz=$(fetch https://ifconfig.co/json | jq -r '.time_zone // empty')
+valid_tz "$tz" || { echo "No valid timezone from lookup, skipping."; exit 0; }
+
+current=$(timedatectl show -p Timezone --value)
+if [[ "$tz" == "$current" ]]; then
+    echo "Already $tz."
+    exit 0
+fi
+
+echo "Timezone: $current -> $tz"
+$dry_run && exit 0
+
+# Needs /etc/polkit-1/rules.d/49-auto-timezone.rules; never pop up a prompt.
+timedatectl --no-ask-password set-timezone "$tz" || exit 1
+
+notify-send -a "Auto Timezone" -i preferences-system-time \
+    "Timezone changed" "$current → $tz" 2>/dev/null || true
+
+# Night mode follows local clock time.
+systemctl --user try-restart wlsunset.service
+sleep 1
+"$HOME/.local/bin/night-mode" sync || true

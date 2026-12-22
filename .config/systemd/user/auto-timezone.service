@@ -1,0 +1,6 @@
+[Unit]
+Description=Set timezone from current location
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/auto-timezone
