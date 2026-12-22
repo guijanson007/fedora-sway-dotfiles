@@ -51,6 +51,7 @@ window#waybar {
 #pulseaudio,
 #cpu,
 #memory,
+#custom-mouse-battery,
 #battery,
 #custom-powermenu,
 #mode {
@@ -74,7 +75,8 @@ window#waybar {
     background-color: @th_bg;
   }
 }
-#battery.critical:not(.charging) {
+#battery.critical:not(.charging),
+#custom-mouse-battery.critical:not(.charging) {
   animation-name: blink;
   animation-duration: 0.5s;
   animation-timing-function: linear;
@@ -83,9 +85,13 @@ window#waybar {
   color: @th_red;
   background-color: @th_bg;
 }
-#battery.charging {
+#battery.charging,
+#custom-mouse-battery.charging {
   color: @th_green;
   background-color: @th_bg;
+}
+#custom-mouse-battery {
+  color: @th_blue;
 }
 #mpd.paused {
   color: @th_muted;

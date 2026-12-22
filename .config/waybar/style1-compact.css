@@ -5,7 +5,7 @@
 }
 
 #mode, #clock, #memory, #temperature, #cpu, #mpd,
-#idle_inhibitor, #backlight, #pulseaudio, #network, #battery,
+#idle_inhibitor, #backlight, #pulseaudio, #network, #custom-mouse-battery, #battery,
 #custom-powermenu, #custom-cava-internal {
   padding-left: 5px;
   padding-right: 5px;

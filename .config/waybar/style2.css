@@ -67,7 +67,7 @@ tooltip label {
   padding-right: 6px;
   color: @th_accent;
 }
-#mode, #clock, #memory, #temperature,#cpu,#mpd, #idle_inhibitor, #temperature, #backlight, #pulseaudio, #network, #battery, #custom-powermenu, #custom-cava-internal {
+#mode, #clock, #memory, #temperature,#cpu,#mpd, #idle_inhibitor, #temperature, #backlight, #pulseaudio, #network, #custom-mouse-battery, #battery, #custom-powermenu, #custom-cava-internal {
   padding-left: 10px;
   padding-right: 10px;
 }
@@ -108,6 +108,15 @@ tooltip label {
   color: @th_yellow;
 }
 #battery.critical:not(.charging) {
+  color: @th_red;
+}
+#custom-mouse-battery {
+  color: @th_blue;
+}
+#custom-mouse-battery.charging {
+  color: @th_green;
+}
+#custom-mouse-battery.critical:not(.charging) {
   color: @th_red;
 }
 #custom-powermenu {

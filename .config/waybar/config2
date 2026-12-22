@@ -17,6 +17,7 @@
     "memory",
     "cpu",
     "network",
+    "custom/mouse-battery",
     "battery",
     "custom/powermenu",
     "tray"
@@ -63,6 +64,12 @@
     "scroll-step": 1,
     "on-click": "pactl set-sink-mute @DEFAULT_SINK@ toggle",
     "tooltip": false,
+  },
+  "custom/mouse-battery": {
+    "exec": "~/.config/waybar/mouse-battery.sh",
+    "return-type": "json",
+    "interval": 30,
+    "tooltip": true
   },
   "battery": {
     "bat": "BAT0",
@@ -133,7 +140,7 @@
     "tooltip": false
   },
   "temperature": {
-    "hwmon-path": "/sys/class/hwmon/hwmon9/temp2_input",
+    "hwmon-path": "/sys/class/hwmon/hwmon10/temp2_input",
     //"critical-threshold": 80,
     "tooltip": false,
     "format": " {temperatureC}°C"
